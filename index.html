@@ -71,7 +71,7 @@ document.addEventListener('visibilitychange', () => {
 <script src="index.js"></script>
 <script>
 {
-const CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":15472032,"index.wasm":39513091},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":15694912,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 // What has to arrive, with its size once unpacked. tools/build_web.sh fills this in.
 const NEED = {engine: 38175345, game: 15472032};
 const $ = id => document.getElementById(id);
@@ -81,10 +81,12 @@ try { lang = localStorage.getItem('coldcatch_lang') || ''; } catch (e) {}
 const UK = (lang || navigator.language || '').toLowerCase().startsWith('uk');
 const T = UK ? {load: 'Завантаження', ready: 'Готуємо лід', again: 'Торкнися, щоб спробувати ще раз',
 	old: 'Браузер цього телефона застарий для гри. Будь ласка, онови його.', webgl: 'Грі потрібен WebGL 2. Будь ласка, онови браузер.',
-	net: 'Не вдалося завантажити гру. Перевір з’єднання й спробуй ще раз.'}
+	net: 'Не вдалося завантажити гру. Перевір з’єднання й спробуй ще раз.',
+	lost: 'Браузер зупинив графіку гри (так буває в Safari). Гру збережено. Торкнися, щоб продовжити.'}
 	: {load: 'Loading', ready: 'Getting the ice ready', again: 'Tap to try again',
 	old: "This phone's browser is too old for the game. Please update it.", webgl: 'The game needs WebGL 2. Please update it.',
-	net: 'The game could not be loaded. Check your connection and try again.'};
+	net: 'The game could not be loaded. Check your connection and try again.',
+	lost: 'The browser stopped the game\'s graphics (Safari does this when memory runs short). Your game is saved. Tap to continue.'};
 $('again').textContent = T.again;
 $('say').textContent = T.load;
 if (UK) document.documentElement.lang = 'uk';
@@ -181,6 +183,19 @@ window.fetch = (what, how) => {
 	const name = String(what && what.url || what).split('?')[0].split('/').pop();
 	return name === 'index.wasm' ? engine() : name === 'index.pck' ? game() : plain(what, how);
 };
+
+// Safari can drop the WebGL context when the GPU runs short of memory. Godot cannot
+// recover from that, so say what happened and reload; the save is in the browser.
+const lost = () => {
+	if (document.getElementById('lost')) return;
+	const d = document.createElement('div');
+	d.id = 'lost';
+	d.textContent = T.lost;
+	d.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:2em;text-align:center;font:20px Shantell,sans-serif;color:#fffaf0;background:rgba(30,34,64,.92);z-index:99;cursor:pointer';
+	d.onclick = () => location.reload();
+	document.body.appendChild(d);
+};
+$('canvas').addEventListener('webglcontextlost', e => { e.preventDefault(); lost(); });
 
 window.coldCatchReady = () => {
 	$('load').classList.add('gone');
