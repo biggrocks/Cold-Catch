@@ -72,51 +72,77 @@ document.addEventListener('visibilitychange', () => {
 // The game comes in three pieces, all fetched side by side: the engine, the first
 // pack (title and first shore) and the rest, which arrives while the title shows.
 // tools/build_web.sh fills in the version and the sizes once unpacked.
-const BUILD = '1f03da0a4b', SIZE = {engine: 18054736, core: 3488784, more: 18671028};
+const BUILD = '184709436e', SIZE = {engine: 5121390, core: 2613279, more: 12936014};      // bytes in the .gz.bin files
 const part = {engine: 0, core: 0, more: 0};
 let onPart = () => {};
-const canUnpack = 'DecompressionStream' in window && 'TransformStream' in window;
-// Brotli files are a quarter smaller. Safari 18.4 and other new browsers can read them.
-let pressed = 'gzip', ending = 'gz';
-try { new DecompressionStream('brotli'); pressed = 'brotli'; ending = 'br'; } catch (e) {}
+const canUnpack = 'DecompressionStream' in window;
 const wait = ms => new Promise(f => setTimeout(f, ms));
+// Nothing here may wait for ever: every step has its own time limit.
+const within = (ms, what, p) => Promise.race([p, wait(ms).then(() => { throw new Error(what + ' took too long'); })]);
 // Files are kept on the device by version, so the second visit downloads nothing.
-const shelf = (async () => {
+// That is a bonus only: if the browser's storage does not answer, the game goes on without it.
+const shelf = within(1500, 'storage', (async () => {
+	if (!window.caches) return null;
+	for (const k of await caches.keys()) if (k.startsWith('coldcatch-') && k !== 'coldcatch-' + BUILD) caches.delete(k);
+	return await caches.open('coldcatch-' + BUILD);
+})()).catch(() => null);
+// Plain gzip on purpose. Mac Safari hung at 0% with the Brotli files of 22 Dec.
+const unpack = bytes => within(20000, 'unpacking', new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+const download = async (name, url) => {
+	const stop = new AbortController();
+	const r = await within(15000, url, fetch(url, {signal: stop.signal}));
+	if (!r.ok) throw new Error(url + ' ' + r.status);
+	const bytes = new Uint8Array(SIZE[name]), from = r.body.getReader();
+	let n = 0;
 	try {
-		if (!window.caches || !BUILD) return null;
-		for (const k of await caches.keys()) if (k.startsWith('coldcatch-') && k !== 'coldcatch-' + BUILD) caches.delete(k);
-		return await caches.open('coldcatch-' + BUILD);
-	} catch (e) { return null; }
-})();
-const bring = async (name, tries) => {
-	const url = `${name}.${ending}.bin?v=${BUILD}`;
+		for (;;) {
+			const {done, value} = await within(15000, url, from.read());
+			if (done) break;
+			bytes.set(value, n);
+			part[name] = n += value.byteLength;
+			onPart();
+		}
+	} catch (e) { stop.abort(); throw e; }
+	if (n !== SIZE[name]) throw new Error(url + ' is not complete');
+	return bytes;
+};
+const bring = async (name, file, tries) => {
+	const url = `${file}.gz.bin?v=${BUILD}`;
 	const box = await shelf;
-	try { const old = box && await box.match(url); if (old && old.body) return old.body; } catch (e) {}
+	try {
+		const old = box && await within(3000, 'storage', box.match(url).then(r => r && r.arrayBuffer()));
+		if (old && old.byteLength === SIZE[name]) {
+			const all = await unpack(old);
+			part[name] = SIZE[name];
+			onPart();
+			return all;
+		}
+	} catch (e) { console.warn(e); }
 	for (let turn = 0; ; turn++) {
 		try {
-			const r = await fetch(url);
-			if (!r.ok || !r.body) throw new Error(url + ' ' + r.status);
-			if (box) box.put(url, r.clone()).catch(() => {});
-			return r.body;
+			part[name] = 0;
+			const bytes = await download(name, turn ? url + '&again=' + turn : url);
+			const all = await unpack(bytes);
+			if (box) box.put(url, new Response(bytes)).catch(() => {});
+			return all;
 		} catch (e) {
+			console.warn(e);
 			if (turn >= tries) throw e;
-			await wait(Math.min(8000, 800 * (turn + 1)));      // a short gap in the network
+			await wait(800 * (turn + 1));      // a short gap in the network
 		}
 	}
 };
-const open_ = (name, file, tries = 3) => bring(file, tries).then(body => body.pipeThrough(new DecompressionStream(pressed)).pipeThrough(new TransformStream({
-	transform(chunk, out) { part[name] += chunk.byteLength; onPart(); out.enqueue(chunk); }})));
 const files = {};
 if (canUnpack) {
-	files.engine = open_('engine', 'engine.wasm');
-	files.core = open_('core', 'core.pck');
+	files.engine = bring('engine', 'engine.wasm', 3);
+	files.core = bring('core', 'core.pck', 3);
 	files.engine.catch(() => {}); files.core.catch(() => {});
 }
 </script>
-<script src="index.js?v=1f03da0a4b"></script>
+<script src="index.js?v=184709436e"></script>
 <script>
 {
-const CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":SIZE.core,"index.wasm":SIZE.engine},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const $ = id => document.getElementById(id);
 // the language chosen in the game, or else the phone's
 let lang = '';
@@ -189,11 +215,9 @@ else {
 	// The rest waits for the engine and the first pack, then comes in quietly.
 	(async () => {
 		await Promise.all([files.engine, files.core]);
-		while (part.engine < SIZE.engine || part.core < SIZE.core) await wait(60);
 		for (;;) {
 			try {
-				part.more = 0;
-				const all = await new Response(await open_('more', 'more.pck', 5)).arrayBuffer();
+				const all = await bring('more', 'more.pck', 5);
 				await start;
 				engine.copyToFS('/tmp/more.pck', all);
 				window.coldCatchMore = 'ready';
