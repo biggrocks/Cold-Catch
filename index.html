@@ -72,7 +72,7 @@ document.addEventListener('visibilitychange', () => {
 // The game comes in three pieces, all fetched side by side: the engine, the first
 // pack (title and first shore) and the rest, which arrives while the title shows.
 // tools/build_web.sh fills in the version and the sizes once unpacked.
-const BUILD = '8af6f06325', SIZE = {engine: 5121390, core: 2613279, more: 12936014};      // bytes in the .gz.bin files
+const BUILD = 'a157fbbbc5', SIZE = {engine: 5121390, core: 2618495, more: 12936014};      // bytes in the .gz.bin files
 const part = {engine: 0, core: 0, more: 0};
 let onPart = () => {};
 const canUnpack = 'DecompressionStream' in window;
@@ -91,8 +91,8 @@ const unpack = bytes => within(20000, 'unpacking', new Response(new Blob([bytes]
 // The files come from this page's own server (GitHub). When that is slow, the same
 // files are also asked from jsDelivr, a public mirror of GitHub projects, and the
 // first complete one is used. The fingerprints make sure it is exactly our file.
-const MIRROR = 'https://cdn.jsdelivr.net/gh/biggrocks/Cold-Catch@7f43e9a/';
-const PRINT = {engine: '0667cefb608e2a0e8d927beebe3c5f1d129313619eccaefec93846567dab1cf8', core: '97cdad645eccd16ce674485a3b928232da0a6e382950d4532ad44f488243605d', more: 'b8b571e09f1164ad22a310f6212cd9e8233d57bda3b534812ae9193760ce7f95'};
+const MIRROR = 'https://cdn.jsdelivr.net/gh/biggrocks/Cold-Catch@e2b8f972df/';
+const PRINT = {engine: '0667cefb608e2a0e8d927beebe3c5f1d129313619eccaefec93846567dab1cf8', core: 'd3cb56e211643793fc106afa9e273369e8ae95dac8055c922eda0f4b538d84ad', more: 'b8b571e09f1164ad22a310f6212cd9e8233d57bda3b534812ae9193760ce7f95'};
 const genuine = async (name, bytes) => {
 	if (!window.crypto || !crypto.subtle) return null;
 	const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
@@ -166,7 +166,7 @@ if (canUnpack) {
 	files.engine.catch(() => {}); files.core.catch(() => {});
 }
 </script>
-<script src="index.js?v=8af6f06325"></script>
+<script src="index.js?v=a157fbbbc5"></script>
 <script>
 {
 const CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
