@@ -72,7 +72,7 @@ document.addEventListener('visibilitychange', () => {
 // The game comes in three pieces, all fetched side by side: the engine, the first
 // pack (title and first shore) and the rest, which arrives while the title shows.
 // tools/build_web.sh fills in the version and the sizes once unpacked.
-const BUILD = '184709436e', SIZE = {engine: 5121390, core: 2613279, more: 12936014};      // bytes in the .gz.bin files
+const BUILD = '8af6f06325', SIZE = {engine: 5121390, core: 2613279, more: 12936014};      // bytes in the .gz.bin files
 const part = {engine: 0, core: 0, more: 0};
 let onPart = () => {};
 const canUnpack = 'DecompressionStream' in window;
@@ -88,24 +88,59 @@ const shelf = within(1500, 'storage', (async () => {
 })()).catch(() => null);
 // Plain gzip on purpose. Mac Safari hung at 0% with the Brotli files of 22 Dec.
 const unpack = bytes => within(20000, 'unpacking', new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
-const download = async (name, url) => {
-	const stop = new AbortController();
-	const r = await within(15000, url, fetch(url, {signal: stop.signal}));
-	if (!r.ok) throw new Error(url + ' ' + r.status);
-	const bytes = new Uint8Array(SIZE[name]), from = r.body.getReader();
-	let n = 0;
-	try {
-		for (;;) {
-			const {done, value} = await within(15000, url, from.read());
-			if (done) break;
-			bytes.set(value, n);
-			part[name] = n += value.byteLength;
-			onPart();
-		}
-	} catch (e) { stop.abort(); throw e; }
-	if (n !== SIZE[name]) throw new Error(url + ' is not complete');
-	return bytes;
+// The files come from this page's own server (GitHub). When that is slow, the same
+// files are also asked from jsDelivr, a public mirror of GitHub projects, and the
+// first complete one is used. The fingerprints make sure it is exactly our file.
+const MIRROR = 'https://cdn.jsdelivr.net/gh/biggrocks/Cold-Catch@7f43e9a/';
+const PRINT = {engine: '0667cefb608e2a0e8d927beebe3c5f1d129313619eccaefec93846567dab1cf8', core: '97cdad645eccd16ce674485a3b928232da0a6e382950d4532ad44f488243605d', more: 'b8b571e09f1164ad22a310f6212cd9e8233d57bda3b534812ae9193760ce7f95'};
+const genuine = async (name, bytes) => {
+	if (!window.crypto || !crypto.subtle) return null;
+	const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+	return Array.from(d, x => x.toString(16).padStart(2, '0')).join('') === PRINT[name];
 };
+const pull = async (name, url, tries, own, stop, seen) => {
+	const bytes = new Uint8Array(SIZE[name]);
+	let n = 0;
+	for (let turn = 0; ; turn++) {
+		const cut = new AbortController();
+		const off = () => cut.abort();
+		stop.addEventListener('abort', off);
+		try {
+			// after a break the download goes on where it stopped
+			const r = await within(20000, url, fetch(url, {signal: cut.signal, headers: own && n ? {Range: `bytes=${n}-`} : {}}));
+			if (!r.ok) throw new Error(url + ' ' + r.status);
+			if (r.status !== 206) n = 0;
+			const from = r.body.getReader();
+			for (;;) {
+				const {done, value} = await within(20000, url, from.read());
+				if (done) break;
+				bytes.set(value, n);
+				seen(n += value.byteLength);
+			}
+			if (n !== SIZE[name]) throw new Error(url + ' is not complete');
+			const ok = await genuine(name, bytes);
+			if (ok === false || ok === null && !own) { n = 0; throw new Error(url + ' is not our file'); }
+			return bytes;
+		} catch (e) {
+			cut.abort();
+			if (stop.aborted || turn >= tries) throw e;
+			console.warn(e);
+			if (n >= SIZE[name]) n = 0;
+			await wait(600 * (turn + 1));
+		} finally { stop.removeEventListener('abort', off); }
+	}
+};
+const download = (name, file, tries) => new Promise((ok, no) => {
+	const stop = new AbortController(), t = performance.now();
+	let left = 0, first = 0, second = false;
+	const seen = n => { if (n > part[name]) { part[name] = n; onPart(); } };
+	const run = (url, tries, own) => { left++; pull(name, url, tries, own, stop.signal, n => { if (own) first = n; seen(n); }).then(b => { ok(b); clearInterval(look); stop.abort(); },
+		e => { if (own) mirror(); if (--left === 0) { clearInterval(look); no(e); } }); };
+	const mirror = () => { if (!second && MIRROR) { second = true; run(MIRROR + file + '.gz.bin', 1, false); } };
+	// two seconds in: would the rest take more than four seconds at this speed?
+	const look = setInterval(() => { const s = (performance.now() - t) / 1000; if (s > 2 && (SIZE[name] - first) / Math.max(1, first / s) > 4) mirror(); }, 500);
+	run(`${file}.gz.bin?v=${BUILD}`, tries, true);
+});
 const bring = async (name, file, tries) => {
 	const url = `${file}.gz.bin?v=${BUILD}`;
 	const box = await shelf;
@@ -118,19 +153,10 @@ const bring = async (name, file, tries) => {
 			return all;
 		}
 	} catch (e) { console.warn(e); }
-	for (let turn = 0; ; turn++) {
-		try {
-			part[name] = 0;
-			const bytes = await download(name, turn ? url + '&again=' + turn : url);
-			const all = await unpack(bytes);
-			if (box) box.put(url, new Response(bytes)).catch(() => {});
-			return all;
-		} catch (e) {
-			console.warn(e);
-			if (turn >= tries) throw e;
-			await wait(800 * (turn + 1));      // a short gap in the network
-		}
-	}
+	const bytes = await download(name, file, tries);
+	const all = await unpack(bytes);
+	if (box) box.put(url, new Response(bytes)).catch(() => {});
+	return all;
 };
 const files = {};
 if (canUnpack) {
@@ -139,7 +165,7 @@ if (canUnpack) {
 	files.engine.catch(() => {}); files.core.catch(() => {});
 }
 </script>
-<script src="index.js?v=184709436e"></script>
+<script src="index.js?v=8af6f06325"></script>
 <script>
 {
 const CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
